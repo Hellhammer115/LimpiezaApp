@@ -100,8 +100,9 @@ export interface Order {
   paid_at: string | null;
   quoted_at: string | null;
   quoted_by: string | null;
-  mp_preference_id: string | null;
-  mp_init_point: string | null;
+  /** Mercado Pago order (Orders API) of the open or paying checkout. */
+  mp_order_id: string | null;
+  mp_checkout_url: string | null;
   /** Set when the customer "deleted" this cancelled quote from their list. */
   hidden_by_customer_at: string | null;
   /** Set when an admin "deleted" this cancelled quote from the admin list. */

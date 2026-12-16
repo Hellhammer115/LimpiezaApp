@@ -1,8 +1,10 @@
 // quote-actions: the customer's actions on their own cotización.
-//   pay    — creates the Mercado Pago preference for the QUOTED total (single
-//            line item: MP rejects negative discount lines) and moves the row
-//            to `pending`; the webhook decides the outcome.
-//   cancel — cancels an unpaid quote.
+//   pay    — creates a Mercado Pago order (Checkout Pro via the Orders API)
+//            for the QUOTED total (single line item: discounts can't be
+//            negative lines) and moves the row to `pending`; the webhook
+//            decides the outcome.
+//   cancel — cancels an unpaid quote. A `pending` one first releases its MP
+//            order and is refused while a payment is in flight.
 //   delete — hides a cancelled, never-paid quote from the customer's list.
 //   accept — records the address/slot chosen for an admin-created quote.
 //   accept_update — accepts the admin's latest change to a sent quote; pay
@@ -13,6 +15,12 @@ import { z } from "npm:zod@3";
 
 import { getCaller } from "../_shared/auth.ts";
 import { json } from "../_shared/http.ts";
+import { centsToAmount, createMpOrder, mpToken, releaseMpOrder } from "../_shared/mercadopago.ts";
+
+// How long the customer has to complete a Checkout Pro attempt (ISO 8601
+// duration). MP cancels the order afterwards and the webhook returns the
+// quote to quote_sent.
+const CHECKOUT_VALIDITY = "P3D";
 
 const bodySchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("pay"), orderId: z.string().uuid() }),
@@ -61,7 +69,7 @@ Deno.serve(async (req) => {
     const { data: order, error: orderError } = await userClient
       .from("orders")
       .select(
-        "id, status, total_cents, address_id, created_by_admin, mp_init_point, quote_updated_at, quote_update_accepted_at, order_items ( product_id, name, quantity )"
+        "id, status, total_cents, address_id, created_by_admin, mp_order_id, mp_checkout_url, quote_updated_at, quote_update_accepted_at, updated_at, order_items ( product_id, name, quantity )"
       )
       .eq("id", orderId)
       .maybeSingle();
@@ -69,11 +77,27 @@ Deno.serve(async (req) => {
     if (!order) return json({ error: "Cotización no encontrada" }, 404);
 
     if (action === "cancel") {
+      if (order.status === "pending" && order.mp_order_id) {
+        const token = mpToken();
+        if (!token) return json({ error: "Pagos no configurados" }, 503);
+        if (!(await releaseMpOrder(token, order.mp_order_id))) {
+          return json(
+            { error: "Tienes un pago en proceso; espera a que se confirme o expire" },
+            409
+          );
+        }
+      }
+      // A payment confirmed after this point is refunded by the webhook.
       const { data: updated, error } = await admin
         .from("orders")
-        .update({ status: "cancelled", updated_at: new Date().toISOString() })
+        .update({
+          status: "cancelled",
+          mp_order_id: null,
+          mp_checkout_url: null,
+          updated_at: new Date().toISOString(),
+        })
         .eq("id", orderId)
-        .in("status", ["quote_requested", "quote_sent"])
+        .in("status", ["quote_requested", "quote_sent", "pending"])
         .select("id");
       if (error) throw error;
       if (!updated || updated.length === 0) {
@@ -169,16 +193,16 @@ Deno.serve(async (req) => {
     if (hasPendingUpdate(order)) {
       return json({ error: "Acepta los cambios de la cotización antes de pagar" }, 409);
     }
-    if (order.status === "pending" && order.mp_init_point) {
-      // Customer closed the browser earlier; resume the same preference.
-      return json({ initPoint: order.mp_init_point });
+    if (order.status === "pending" && order.mp_checkout_url) {
+      // Customer closed the browser earlier; resume the same MP order.
+      return json({ checkoutUrl: order.mp_checkout_url });
     }
     if (order.status !== "quote_sent" && order.status !== "pending") {
       return json({ error: "La cotización aún no está lista para pagar" }, 409);
     }
 
-    const mpToken = Deno.env.get("MP_ACCESS_TOKEN");
-    if (!mpToken) {
+    const token = mpToken();
+    if (!token) {
       console.error("MP_ACCESS_TOKEN is not configured");
       return json({ error: "Pagos no configurados" }, 503);
     }
@@ -200,47 +224,65 @@ Deno.serve(async (req) => {
       }
     }
 
-    const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
+    // Notifications are not set per order: the Orders API delivers them only
+    // to the webhook configured in the MP panel (topic "Order").
     const deepLink = `limpiezaapp://checkout/result?order_id=${order.id}`;
     const folio = order.id.slice(0, 8);
-    const preferenceResponse = await fetch("https://api.mercadopago.com/checkout/preferences", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${mpToken}`,
-        "Content-Type": "application/json",
-        // The quoted total may change between attempts (admin re-edit), so
-        // the key includes it — MP would otherwise replay the old preference.
-        "X-Idempotency-Key": `${order.id}-${order.total_cents}`,
-      },
-      body: JSON.stringify({
-        items: [
-          {
-            id: order.id,
-            title: `Cotización #${folio}`,
-            quantity: 1,
-            unit_price: order.total_cents / 100,
-            currency_id: "MXN",
+    const amount = centsToAmount(order.total_cents);
+    const itemsSummary = order.order_items
+      .map((i) => `${i.quantity} × ${i.name}`)
+      .join(", ");
+    let mpOrder;
+    try {
+      mpOrder = await createMpOrder(
+        token,
+        {
+          type: "online",
+          processing_mode: "manual",
+          external_reference: order.id,
+          total_amount: amount,
+          currency: "MXN",
+          description: `Cotización #${folio}`,
+          expiration_time: CHECKOUT_VALIDITY,
+          items: [
+            {
+              title: `Cotización #${folio}`,
+              description: itemsSummary.slice(0, 250),
+              quantity: 1,
+              unit_price: amount,
+            },
+          ],
+          config: {
+            statement_descriptor: "LIMPIEZAAPP",
+            online: {
+              success_url: deepLink,
+              pending_url: deepLink,
+              failure_url: deepLink,
+              auto_return: "approved",
+              retries: { allowed: true },
+            },
           },
-        ],
-        external_reference: order.id,
-        notification_url: `${supabaseUrl}/functions/v1/mp-webhook`,
-        back_urls: { success: deepLink, pending: deepLink, failure: deepLink },
-        statement_descriptor: "LIMPIEZAAPP",
-        metadata: { order_id: order.id },
-      }),
-    });
-    if (!preferenceResponse.ok) {
-      console.error("MP preference failed", await preferenceResponse.text());
+        },
+        // Every attempt starts from a different row version (a failed or
+        // expired attempt bumps updated_at), so a retry gets a fresh MP
+        // order while a double tap replays the same one.
+        `${order.id}-${order.updated_at}`
+      );
+    } catch (error) {
+      console.error("MP order failed", error);
       return json({ error: "No se pudo iniciar el pago" }, 502);
     }
-    const preference = await preferenceResponse.json();
+    if (!mpOrder.checkout_url) {
+      console.error("MP order without checkout_url", mpOrder.id);
+      return json({ error: "No se pudo iniciar el pago" }, 502);
+    }
 
     const { data: updated, error: updateError } = await admin
       .from("orders")
       .update({
         status: "pending",
-        mp_preference_id: preference.id,
-        mp_init_point: preference.init_point,
+        mp_order_id: mpOrder.id,
+        mp_checkout_url: mpOrder.checkout_url,
         updated_at: new Date().toISOString(),
       })
       .eq("id", order.id)
@@ -251,7 +293,7 @@ Deno.serve(async (req) => {
       return json({ error: "La cotización cambió, vuelve a intentarlo" }, 409);
     }
 
-    return json({ initPoint: preference.init_point });
+    return json({ checkoutUrl: mpOrder.checkout_url });
   } catch (error) {
     console.error("quote-actions failed", error);
     return json({ error: "Error interno" }, 500);
