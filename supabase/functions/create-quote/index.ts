@@ -2,6 +2,8 @@
 // status quote_requested). Every price is recomputed from the database —
 // client-sent amounts are never trusted. No payment happens here: the
 // customer pays later through quote-actions once an admin sends the quote.
+// Stock never blocks a quote: the admin confirms availability with the
+// suppliers before sending it. Only inactive products are refused.
 // Deployed with verify_jwt = true.
 import { z } from "npm:zod@3";
 
@@ -51,7 +53,7 @@ Deno.serve(async (req) => {
         .maybeSingle(),
       admin
         .from("products")
-        .select("id, name, price_cents, dozen_price_cents, stock, is_active")
+        .select("id, name, price_cents, dozen_price_cents, is_active")
         .in("id", productIds),
       admin
         .from("profiles")
@@ -88,9 +90,6 @@ Deno.serve(async (req) => {
       const product = products?.find((p) => p.id === item.productId);
       if (!product || !product.is_active) {
         return json({ error: "Un producto ya no está disponible" }, 409);
-      }
-      if (product.stock < item.quantity) {
-        return json({ error: `Sin existencias: ${product.name}` }, 409);
       }
       subtotalCents += lineTotalCents(item.quantity, product.price_cents, product.dozen_price_cents);
       orderItems.push({

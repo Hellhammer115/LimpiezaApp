@@ -161,7 +161,7 @@ Deno.serve(async (req) => {
             .maybeSingle(),
           admin
             .from("products")
-            .select("id, name, price_cents, dozen_price_cents, stock, is_active")
+            .select("id, name, price_cents, dozen_price_cents, is_active")
             .in("id", productIds),
         ]);
         const profile = profileResult.data;
@@ -182,9 +182,7 @@ Deno.serve(async (req) => {
           if (!product || !product.is_active) {
             return json({ error: "Un producto ya no está disponible" }, 409);
           }
-          if (product.stock < item.quantity) {
-            return json({ error: `Sin existencias: ${product.name}` }, 409);
-          }
+          // Stock doesn't limit quotes; the admin checks with the suppliers.
           subtotalCents += lineTotalCents(item.quantity, product.price_cents, product.dozen_price_cents);
           rows.push({
             product_id: product.id,
