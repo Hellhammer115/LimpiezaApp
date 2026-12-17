@@ -207,20 +207,18 @@ Deno.serve(async (req) => {
       return json({ error: "Pagos no configurados" }, 503);
     }
 
-    // Stock re-check: the admin may have raised quantities, and time passed.
+    // Availability re-check: a product may have been deactivated since. Stock
+    // is not checked — the admin confirmed it with the suppliers when sending.
     const productIds = order.order_items.map((i) => i.product_id);
     const { data: products, error: productsError } = await admin
       .from("products")
-      .select("id, name, stock, is_active")
+      .select("id, is_active")
       .in("id", productIds);
     if (productsError) throw productsError;
     for (const item of order.order_items) {
       const product = products?.find((p) => p.id === item.product_id);
       if (!product || !product.is_active) {
         return json({ error: `Ya no disponible: ${item.name}` }, 409);
-      }
-      if (product.stock < item.quantity) {
-        return json({ error: `Sin existencias: ${item.name}` }, 409);
       }
     }
 
