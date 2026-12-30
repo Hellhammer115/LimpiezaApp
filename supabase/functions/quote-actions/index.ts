@@ -22,8 +22,31 @@ import { centsToAmount, createMpOrder, mpToken, releaseMpOrder } from "../_share
 // quote to quote_sent.
 const CHECKOUT_VALIDITY = "P3D";
 
+// Where Checkout sends the buyer back: the app's own link, limpiezaapp:// in
+// builds or exp(s)://<host>/--/ in Expo Go (which has no scheme of its own).
+// Anything else falls back to the app scheme. Safe to take from the client:
+// it only drives navigation; the result screen polls the order row.
+const RETURN_SCHEMES = ["limpiezaapp:", "exp:", "exps:"];
+const DEFAULT_RETURN = "limpiezaapp://checkout/result";
+
+function returnLink(base: string | undefined, orderId: string): string {
+  let url: URL;
+  try {
+    url = new URL(base ?? DEFAULT_RETURN);
+  } catch {
+    url = new URL(DEFAULT_RETURN);
+  }
+  if (!RETURN_SCHEMES.includes(url.protocol)) url = new URL(DEFAULT_RETURN);
+  url.searchParams.set("order_id", orderId);
+  return url.toString();
+}
+
 const bodySchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("pay"), orderId: z.string().uuid() }),
+  z.object({
+    action: z.literal("pay"),
+    orderId: z.string().uuid(),
+    returnUrl: z.string().max(300).optional(),
+  }),
   z.object({ action: z.literal("cancel"), orderId: z.string().uuid() }),
   z.object({ action: z.literal("delete"), orderId: z.string().uuid() }),
   z.object({
@@ -226,7 +249,7 @@ Deno.serve(async (req) => {
 
     // Notifications are not set per order: the Orders API delivers them only
     // to the webhook configured in the MP panel (topic "Order").
-    const deepLink = `limpiezaapp://checkout/result?order_id=${order.id}`;
+    const deepLink = returnLink(body.action === "pay" ? body.returnUrl : undefined, order.id);
     const folio = order.id.slice(0, 8);
     const amount = centsToAmount(order.total_cents);
     const itemsSummary = order.order_items
