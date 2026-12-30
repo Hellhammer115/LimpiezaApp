@@ -25,9 +25,10 @@ export const canPay = (status: OrderStatus) =>
   status === "quote_sent" || status === "pending";
 
 /** Customer may cancel; admin may reject (both regardless of acceptance, as
- * long as the quote is still unpaid). */
+ * long as the quote is still unpaid). A `pending` one is refused server-side
+ * while its Mercado Pago payment is in flight. */
 export const canCancelQuote = (status: OrderStatus) =>
-  status === "quote_requested" || status === "quote_sent";
+  status === "quote_requested" || status === "quote_sent" || status === "pending";
 
 const FULFILLMENT_NEXT: Partial<Record<OrderStatus, FulfillmentStatus>> = {
   paid: "preparing",

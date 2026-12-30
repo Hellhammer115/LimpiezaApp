@@ -8,6 +8,7 @@ import { z } from "npm:zod@3";
 import { getCaller, requireAdmin } from "../_shared/auth.ts";
 import { escapeHtml, sendEmail } from "../_shared/email.ts";
 import { json } from "../_shared/http.ts";
+import { mpToken, releaseMpOrder } from "../_shared/mercadopago.ts";
 import { lineTotalCents } from "../_shared/pricing.ts";
 
 const ORDER_WITH_ITEMS = "*, order_items ( * )";
@@ -313,15 +314,28 @@ Deno.serve(async (req) => {
         // An omitted/empty note keeps whatever note was saved through PATCH
         // (Android has no Alert.prompt, so the admin writes the reason there).
         const note = body.note?.trim();
+        // A quote waiting on Checkout Pro releases its MP order first, and
+        // stays put while a payment is in flight (e.g. an unpaid OXXO ticket).
+        const current = await fetchOrder(body.id);
+        if (current?.status === "pending" && current.mp_order_id) {
+          const token = mpToken();
+          if (!token) return json({ error: "Pagos no configurados" }, 503);
+          if (!(await releaseMpOrder(token, current.mp_order_id))) {
+            return json({ error: "El cliente tiene un pago en proceso; espera a que se confirme o expire" }, 409);
+          }
+        }
+        // A payment confirmed after this point is refunded by mp-webhook.
         const { data: updated, error } = await admin
           .from("orders")
           .update({
             status: "cancelled",
             ...(note ? { admin_note: note } : {}),
+            mp_order_id: null,
+            mp_checkout_url: null,
             updated_at: now,
           })
           .eq("id", body.id)
-          .in("status", ["quote_requested", "quote_sent"])
+          .in("status", ["quote_requested", "quote_sent", "pending"])
           .select("id");
         if (error) throw error;
         if (!updated || updated.length === 0) {

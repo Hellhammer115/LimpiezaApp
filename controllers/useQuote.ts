@@ -18,8 +18,8 @@ export function usePayQuote() {
   const invalidate = useInvalidateOrders();
   return useMutation({
     mutationFn: async (orderId: string) => {
-      const { initPoint } = await payQuote(orderId);
-      await openMercadoPagoCheckout(initPoint);
+      const { checkoutUrl } = await payQuote(orderId);
+      await openMercadoPagoCheckout(checkoutUrl);
       router.replace({ pathname: "/checkout/result", params: { order_id: orderId } });
     },
     onSettled: invalidate,
