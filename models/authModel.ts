@@ -190,7 +190,12 @@ export async function resetPassword(
   if (updateError) throw updateError;
 }
 
-/** Ends the current session on this device. */
+/**
+ * Ends the current session on this device. `local` matters: supabase-js
+ * defaults to `global`, which also kills the user's sessions on every other
+ * device — those apps keep their now-dead token and every Edge Function call
+ * fails with 401 until they sign in again.
+ */
 export async function signOut(): Promise<void> {
-  await supabase.auth.signOut();
+  await supabase.auth.signOut({ scope: "local" });
 }
