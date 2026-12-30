@@ -13,7 +13,6 @@ export function ProductCard({ product }: { product: Product }) {
   // Boolean selector: only this card re-renders when ITS cart state changes.
   const inCart = useInCart(product.id);
   const add = useCart((s) => s.add);
-  const outOfStock = product.stock <= 0;
 
   return (
     <Pressable
@@ -54,11 +53,7 @@ export function ProductCard({ product }: { product: Product }) {
         <Text className="font-quicksand-bold text-base text-dark-100">
           {formatMXN(product.price_cents)}
         </Text>
-        {outOfStock ? (
-          <Text className="font-quicksand-semibold text-xs text-coral">
-            Agotado
-          </Text>
-        ) : inCart ? (
+        {inCart ? (
           <QuantityStepper productId={product.id} compact />
         ) : (
           <Pressable

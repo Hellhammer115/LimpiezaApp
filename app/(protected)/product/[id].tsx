@@ -27,8 +27,6 @@ export default function ProductScreen() {
     );
   }
 
-  const outOfStock = product.stock <= 0;
-
   return (
     <SafeAreaView className="flex-1 bg-mist" edges={["top"]}>
       <ScreenHeader title="" />
@@ -84,18 +82,6 @@ export default function ProductScreen() {
               </Text>
             </>
           ) : null}
-
-          {outOfStock ? (
-            <View className="mt-6 rounded-2xl bg-coral/10 p-4">
-              <Text className="font-quicksand-bold text-coral">
-                Producto agotado
-              </Text>
-            </View>
-          ) : product.stock <= 5 ? (
-            <Text className="mt-4 font-quicksand-semibold text-sm text-citrus">
-              ¡Quedan solo {product.stock}!
-            </Text>
-          ) : null}
         </View>
       </ScrollView>
 
@@ -116,7 +102,6 @@ export default function ProductScreen() {
             <PrimaryButton
               title="Agregar al carrito"
               onPress={() => add(product)}
-              disabled={outOfStock}
             />
           </View>
         )}
