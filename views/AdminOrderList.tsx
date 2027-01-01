@@ -65,10 +65,10 @@ export function AdminOrderList({ kind }: Props) {
           />
         )}
         ListFooterComponent={
-          isLoading || isFetchingNextPage ? <ActivityIndicator className="my-6" color="#1B87C9" /> : null
+          isLoading || isFetchingNextPage ? <ActivityIndicator className="my-6" color="#1B87C9" /> : undefined
         }
         ListEmptyComponent={
-          isLoading ? null : isError ? (
+          isLoading ? undefined : isError ? (
             <EmptyState
               icon="cloud-offline-outline"
               title="No se pudo cargar la lista"

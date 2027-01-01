@@ -78,7 +78,7 @@ export function AdminProductList() {
         refreshing={false}
         onRefresh={() => void refetch()}
         ListFooterComponent={
-          isLoading || isFetchingNextPage ? <ActivityIndicator className="my-6" color="#1B87C9" /> : null
+          isLoading || isFetchingNextPage ? <ActivityIndicator className="my-6" color="#1B87C9" /> : undefined
         }
         ListEmptyComponent={
           isError ? (
@@ -93,7 +93,7 @@ export function AdminProductList() {
               title="Sin productos"
               subtitle={debouncedSearch ? "Prueba con otra búsqueda" : "Crea el primero con el botón +"}
             />
-          ) : null
+          ) : undefined
         }
       />
     </>
